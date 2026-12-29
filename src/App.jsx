@@ -29,6 +29,8 @@ import {
 } from 'recharts';
 
 const STORAGE_KEY = 'ieat_stack_emission_factories_v1';
+const SEEDED_KEY = 'ieat_stack_emission_seeded_v1';
+const YEAR_KEY = 'ieat_stack_emission_selected_year_v1';
 
 const INITIAL_FACTORIES = [
   {
@@ -103,17 +105,43 @@ const getStatus = (factory) => {
   return 'pending';
 };
 
-export default function App() {
-  const [factories, setFactories] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : INITIAL_FACTORIES;
-    } catch {
+const loadFactoriesFromStorage = () => {
+  try {
+    const hasSeeded = localStorage.getItem(SEEDED_KEY) === 'true';
+    const raw = localStorage.getItem(STORAGE_KEY);
+
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+
+    // โหลดข้อมูลเริ่มต้นเฉพาะครั้งแรกที่ยังไม่เคยสร้าง/แก้ไขข้อมูลในเครื่องนี้
+    if (!hasSeeded) {
+      localStorage.setItem(SEEDED_KEY, 'true');
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_FACTORIES));
       return INITIAL_FACTORIES;
     }
-  });
 
-  const [selectedYear, setSelectedYear] = useState(2569);
+    return [];
+  } catch {
+    return INITIAL_FACTORIES;
+  }
+};
+
+const loadSelectedYearFromStorage = () => {
+  try {
+    const savedYear = Number(localStorage.getItem(YEAR_KEY));
+    return YEARS.includes(savedYear) ? savedYear : 2569;
+  } catch {
+    return 2569;
+  }
+};
+
+export default function App() {
+  const [factories, setFactories] = useState(loadFactoriesFromStorage);
+  const [selectedYear, setSelectedYear] = useState(loadSelectedYearFromStorage);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -136,13 +164,39 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  // บันทึกข้อมูลโรงงานทันทีทุกครั้งที่มีการเปลี่ยนแปลง
   useEffect(() => {
     try {
+      localStorage.setItem(SEEDED_KEY, 'true');
       localStorage.setItem(STORAGE_KEY, JSON.stringify(factories));
     } catch (e) {
-      console.error('Failed to save to localStorage', e);
+      console.error('Failed to save factories to localStorage', e);
     }
   }, [factories]);
+
+  // จำปี พ.ศ. ที่เลือกไว้แม้กดรีเฟรช
+  useEffect(() => {
+    try {
+      localStorage.setItem(YEAR_KEY, String(selectedYear));
+    } catch (e) {
+      console.error('Failed to save selected year to localStorage', e);
+    }
+  }, [selectedYear]);
+
+  // ซิงก์ข้อมูลแบบ Real-Time หากมีการแก้ไขจากแท็บอื่นของเบราว์เซอร์
+  useEffect(() => {
+    const handleStorageChange = (event) => {
+      if (event.key === STORAGE_KEY) {
+        setFactories(loadFactoriesFromStorage());
+      }
+      if (event.key === YEAR_KEY) {
+        setSelectedYear(loadSelectedYearFromStorage());
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, []);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -230,7 +284,9 @@ export default function App() {
     if (editingFactory) {
       setFactories((prev) =>
         prev.map((f) =>
-          f.id === editingFactory.id ? { ...formData, id: f.id, year: Number(formData.year) } : f
+          f.id === editingFactory.id
+            ? { ...formData, id: f.id, year: Number(formData.year) }
+            : f
         )
       );
       showToast('แก้ไขข้อมูลโรงงานสำเร็จ');
